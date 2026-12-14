@@ -1,0 +1,152 @@
+name: Release
+
+# Builds every binary asset that ITK downloads and attaches them, with
+# SHA256 sums, to a draft GitHub release. Run by pushing a tag named
+# vYYYY.MM.DD, or manually with workflow_dispatch (assets are then only
+# uploaded as workflow artifacts).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, asset: castxml-macos-15-intel-x86_64 }
+          - { os: macos-15, asset: castxml-macos-15-arm64 }
+          - { os: windows-2022, asset: castxml-windows-win11-amd64 }
+          - { os: ubuntu-22.04, asset: castxml-ubuntu-22.04-x86_64 }
+          - { os: ubuntu-22.04-arm, asset: castxml-ubuntu-22.04-arm-aarch64 }
+          - { os: ubuntu-24.04, asset: castxml-ubuntu-24.04-x86_64 }
+          - { os: ubuntu-24.04-arm, asset: castxml-ubuntu-24.04-arm-aarch64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install dependencies (Linux)
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ninja-build cmake git
+
+      - name: Install dependencies (macOS)
+        if: startsWith(matrix.os, 'macos')
+        run: brew install ninja
+
+      - name: Install dependencies (Windows)
+        if: startsWith(matrix.os, 'windows')
+        shell: pwsh
+        run: choco install ninja -y
+
+      - name: Setup MSVC (Windows)
+        if: startsWith(matrix.os, 'windows')
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure and build
+        shell: bash
+        run: |
+          cmake -B build -S . -GNinja
+          ninja -C build
+
+      - name: Test
+        shell: bash
+        run: |
+          cd build/castxml-prefix/src/castxml-build
+          ctest --output-on-failure -LE LargeStackRequired
+
+      - name: Package (Windows)
+        if: startsWith(matrix.os, 'windows')
+        shell: bash
+        run: |
+          cd build
+          7z a ../${{ matrix.asset }}.zip castxml
+
+      - name: Package (Unix)
+        if: "!startsWith(matrix.os, 'windows')"
+        shell: bash
+        run: |
+          cd build
+          tar cf ../${{ matrix.asset }}.tar castxml
+          gzip -9 ../${{ matrix.asset }}.tar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}.*
+
+  manylinux:
+    name: ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            image: quay.io/pypa/manylinux_2_28_x86_64:2025.01.24-1
+            asset: castxml-alma-linux-8-x86_64
+          - os: ubuntu-24.04-arm
+            image: quay.io/pypa/manylinux_2_28_aarch64:2025.01.24-1
+            asset: castxml-alma-linux-8-arm-aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and test in manylinux_2_28
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ${{ matrix.image }} bash -ec '
+            /opt/python/cp312-cp312/bin/pip install cmake==3.31.4 ninja==1.11.1.3
+            export PATH=/opt/python/cp312-cp312/bin:$PATH
+            cmake -B build -S . -GNinja
+            ninja -C build
+            cd build/castxml-prefix/src/castxml-build
+            ctest --output-on-failure -LE LargeStackRequired
+          '
+
+      - name: Package
+        run: |
+          cd build
+          tar cf ../${{ matrix.asset }}.tar castxml
+          gzip -9 ../${{ matrix.asset }}.tar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}.*
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [native, manylinux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Write SHA256 sums
+        run: |
+          cd assets
+          sha256sum castxml-* | tee SHA256SUMS.txt
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" assets/* \
+            --repo "${GITHUB_REPOSITORY}" --draft \
+            --title "CastXMLSuperbuild ${GITHUB_REF_NAME#v}" \
+            --notes "Binaries built from the CastXML revision pinned in CMakeLists.txt."
