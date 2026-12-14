@@ -27,3 +27,15 @@ The resulting `castxml` executable will be located at
 The resulting binary builds for Linux, Mac OSX, and Windows [are
 available
 here](https://github.com/CastXML/CastXMLSuperbuild/releases).
+
+## Release tags
+
+Release tags name what the binaries were built from:
+
+- `vMAJOR.MINOR.PATCH` (for example `v0.8.0`) builds exactly that CastXML
+  release. Pin to this form when you need a specific CastXML version.
+- `vYYYY.MM.DD` (for example `v2026.01.30`) builds CastXML `master` as of
+  that date.
+
+Pushing either form of tag runs the Release workflow, which attaches the
+binaries and `SHA256SUMS.txt` to a draft release.
