@@ -22,6 +22,13 @@ if(APPLE)
     )
 endif()
 
+# MinGW tools built by the clang and castxml steps must not load the runner's older libstdc++ DLL.
+if(WIN32 AND CMAKE_COMPILER_IS_GNUCXX)
+  set(mingw_args
+    "-DCMAKE_EXE_LINKER_FLAGS:STRING=-static-libstdc++ -static-libgcc"
+    )
+endif()
+
 
 include(ExternalProject)
 
@@ -44,40 +51,28 @@ if(USE_SYSTEM_LLVM)
   set(castxml_deps)
 else()
 
-  set(llvm_version 21.1.8)
-  set(llvm_folder 21.1.8)
+  set(llvm_version 23.1.7)
   set(LLVM_DIR ${CMAKE_CURRENT_BINARY_DIR}/llvm/lib/cmake/llvm/)
 
-  set(llvm_thirdparty_sha256 7fe99424384aea529ffaeec9cc9dfb8b451fd1852c03fc109e426fe208a1f1a7)
-  ExternalProject_Add(llvm-third-party
-    URL "https://github.com/llvm/llvm-project/releases/download/llvmorg-${llvm_folder}/third-party-${llvm_version}.src.tar.xz"
-    URL_HASH SHA256=${llvm_thirdparty_sha256}
+  # LLVM 23 publishes only the monolithic source tarball; llvm/, clang/,
+  # cmake/, and third-party/ are siblings inside it.
+  set(llvm_project_sha256 dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c)
+  set(llvm_project_dir ${CMAKE_CURRENT_BINARY_DIR}/llvm-prefix/src/llvm-project)
+  ExternalProject_Add(llvm-project
+    URL "https://github.com/llvm/llvm-project/releases/download/llvmorg-${llvm_version}/llvm-project-${llvm_version}.src.tar.xz"
+    URL_HASH SHA256=${llvm_project_sha256}
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""
     INSTALL_COMMAND ""
     ${download_extract_timestamp_flag}
     LOG_BUILD 0
-    SOURCE_DIR ${CMAKE_CURRENT_BINARY_DIR}/llvm-prefix/src/third-party
+    SOURCE_DIR ${llvm_project_dir}
     )
 
-
-  set(llvm_cmake_sha256 85735f20fd8c81ecb0a09abb0c267018475420e93b65050cc5b7634eab744de9)
-  ExternalProject_Add(llvm-cmake
-    URL "https://github.com/llvm/llvm-project/releases/download/llvmorg-${llvm_folder}/cmake-${llvm_version}.src.tar.xz"
-    URL_HASH SHA256=${llvm_cmake_sha256}
-    CONFIGURE_COMMAND ""
-    BUILD_COMMAND ""
-    INSTALL_COMMAND ""
-    ${download_extract_timestamp_flag}
-    LOG_BUILD 0
-    SOURCE_DIR ${CMAKE_CURRENT_BINARY_DIR}/llvm-prefix/src/cmake
-    )
-
-  set(llvm_sha256 d9022ddadb40a15015f6b27e6549a7144704ded8828ba036ffe4b8165707de21)
   ExternalProject_Add(llvm
-    URL "https://github.com/llvm/llvm-project/releases/download/llvmorg-${llvm_folder}/llvm-${llvm_version}.src.tar.xz"
-    URL_HASH SHA256=${llvm_sha256}
-    DEPENDS llvm-cmake llvm-third-party
+    DEPENDS llvm-project
+    DOWNLOAD_COMMAND ""
+    SOURCE_DIR ${llvm_project_dir}/llvm
     CMAKE_ARGS -Wno-dev
     CMAKE_GENERATOR "${CMAKE_GENERATOR}"
     CMAKE_CACHE_ARGS
@@ -107,12 +102,10 @@ else()
     )
 
 
-  set(clang_sha256 6090e3f23720d003cdd84483a47d0eec6d01adbb5e0c714ac0c8b58de546aa62)
   ExternalProject_Add(clang
-    URL "https://github.com/llvm/llvm-project/releases/download/llvmorg-${llvm_folder}/clang-${llvm_version}.src.tar.xz"
-    URL_HASH SHA256=${clang_sha256}
-    DEPENDS llvm
-    SOURCE_DIR ${CMAKE_CURRENT_BINARY_DIR}/llvm-prefix/src/cfe-${llvm_version}
+    DEPENDS llvm llvm-project
+    DOWNLOAD_COMMAND ""
+    SOURCE_DIR ${llvm_project_dir}/clang
     CMAKE_ARGS -Wno-dev
     CMAKE_GENERATOR "${CMAKE_GENERATOR}"
     CMAKE_CACHE_ARGS
@@ -128,6 +121,7 @@ else()
       -DLLVM_DIR:PATH=${LLVM_DIR}
       -DLLVM_TEMPORARILY_ALLOW_OLD_TOOLCHAIN:BOOL=ON
       ${osx_args}
+      ${mingw_args}
     ${verbose_command}
     ${download_extract_timestamp_flag}
     LOG_BUILD 0
@@ -142,7 +136,7 @@ endif()
 if(CMAKE_COMPILER_IS_GNUCXX AND CMAKE_SYSTEM_NAME MATCHES "Linux")
   set(linux_args "-DCMAKE_CXX_FLAGS:STRING=-static-libstdc++")
 endif()
-set(CastXML_GIT_TAG "9864b1ee75ff08bda40dee12b8a339237fbac97d" CACHE STRING "CastXML Git revision." FORCE)
+set(CastXML_GIT_TAG "6ebb3df6e88ae562ca54aa09c8eb5ef679b5f2cb" CACHE STRING "CastXML Git revision." FORCE)
 ExternalProject_Add(castxml
   GIT_REPOSITORY https://github.com/CastXML/CastXML.git
   GIT_TAG ${CastXML_GIT_TAG}
@@ -157,6 +151,7 @@ ExternalProject_Add(castxml
     -DCMAKE_INSTALL_PREFIX:PATH=<INSTALL_DIR>
     -DLLVM_DIR:PATH=${LLVM_DIR}
     ${osx_args}
+    ${mingw_args}
     ${linux_args}
   ${verbose_command}
   LOG_BUILD 0
